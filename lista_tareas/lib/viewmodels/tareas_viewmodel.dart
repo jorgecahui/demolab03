@@ -1,46 +1,92 @@
 import 'package:flutter/foundation.dart';
 import '../models/tarea.dart';
-enum FiltroTarea { todas, pendientes, completadas }
+import '../repositories/tarea_repository.dart';
+
+enum FiltroTareas { todas, pendientes, completadas }
+
 class TareasViewModel extends ChangeNotifier {
-  final List<Tarea> _tareas = [];
-  FiltroTarea _filtro = FiltroTarea.todas;
-  FiltroTarea get filtro => _filtro;
-  int get pendientes =>
-      _tareas.where((t) => !t.completada).length;
-  List<Tarea> get tareas {
-    switch (_filtro) {
-      case FiltroTarea.pendientes:
-        return _tareas.where((t) => !t.completada).toList();
-      case FiltroTarea.completadas:
-        return _tareas.where((t) => t.completada).toList();
-      default:
-        return List.unmodifiable(_tareas);
-    }
+  // El repository se inyecta por constructor.
+  // El ViewModel no lo crea — solo lo recibe y lo usa.
+  final TareaRepository _repo;
+
+  TareasViewModel(this._repo) {
+    // Al crearse, carga los datos iniciales del repository.
+    cargarTareas();
   }
-  void agregar(String titulo) {
+
+  List<Tarea> _tareas = [];
+  FiltroTareas _filtroActivo = FiltroTareas.todas;
+  bool _cargando = false; // ← nuevo: estado de carga
+
+  // ── Getters ──────────────────────────────────────────────────
+  List<Tarea> get tareas => List.unmodifiable(
+    switch (_filtroActivo) {
+      FiltroTareas.todas => _tareas,
+      FiltroTareas.pendientes =>
+          _tareas.where((t) => !t.completada).toList(),
+      FiltroTareas.completadas =>
+          _tareas.where((t) => t.completada).toList(),
+    },
+  );
+
+  bool get cargando => _cargando;
+
+  FiltroTareas get filtroActivo => _filtroActivo;
+
+  int get totalTareas => _tareas.length;
+
+  int get tareasCompletadas =>
+      _tareas.where((t) => t.completada).length;
+
+  int get tareasPendientes =>
+      _tareas.where((t) => !t.completada).length;
+
+  // ── Métodos ──────────────────────────────────────────────────
+  Future<void> cargarTareas() async {
+    _cargando = true;
+    notifyListeners();
+    // Corrección: obtenerTodas() ya devuelve List<Tarea>.
+    // No necesita cast adicional.
+    _tareas = await _repo.obtenerTodas();
+    _cargando = false;
+    notifyListeners();
+  }
+
+  Future<void> agregarTarea({
+    required String titulo,
+    String descripcion = '',
+  }) async {
     if (titulo.trim().isEmpty) return;
-    _tareas.add(Tarea(
+
+    final nueva = Tarea(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
       titulo: titulo.trim(),
+      descripcion: descripcion.trim(),
       creadaEn: DateTime.now(),
-    ));
-    notifyListeners();
-  }
-  void toggleCompletada(String id) {
-    final idx = _tareas.indexWhere((t) => t.id == id);
-    if (idx == -1) return;
-    _tareas[idx] = _tareas[idx].copyWith(
-      completada: !_tareas[idx].completada,
     );
-    notifyListeners();
+
+    await _repo.guardar(nueva);
+    await cargarTareas(); // recarga desde el repo para mantener sincronía
   }
-  void eliminar(String id) {
-    _tareas.removeWhere((t) => t.id == id);
-    notifyListeners();
+
+  Future<void> toggleCompletada(String id) async {
+    final tarea = _tareas.firstWhere((t) => t.id == id);
+    final actualizada =
+    tarea.copyWith(completada: !tarea.completada);
+
+    await _repo.actualizar(actualizada);
+    await cargarTareas();
   }
-  void cambiarFiltro(FiltroTarea f) {
-    _filtro = f;
+
+  Future<void> eliminarTarea(String id) async {
+    await _repo.eliminar(id);
+    await cargarTareas();
+  }
+
+  void cambiarFiltro(FiltroTareas filtro) {
+    if (_filtroActivo == filtro) return;
+
+    _filtroActivo = filtro;
     notifyListeners();
   }
 }
-final tareasVM = TareasViewModel();
